@@ -123,7 +123,8 @@ func runBackupOnce(ctx context.Context, cfg *config.Config, logWriter io.Writer,
 func buildBackupArgs(cfg *config.Config) []string {
 	args := []string{"backup", "--json"}
 
-	// Add repository args (global args, repo path, password)
+	// Add repository args (global args, password source). The repo path
+	// travels in RESTIC_REPOSITORY; see buildRepoArgs.
 	args = append(args, buildRepoArgs(cfg)...)
 
 	// Excludes
@@ -168,10 +169,14 @@ func containsArg(args []string, flag string) bool {
 }
 
 // buildRepoArgs returns the common arguments for repository access:
-// global args, repository path, and password source.
+// global args and password source.
+//
+// The repository path is deliberately NOT passed here: buildEnv sets
+// RESTIC_REPOSITORY instead. A repository URL can carry credentials
+// (rest:https://user:pass@host/repo), and argv is readable by any local
+// process (ps, /proc/<pid>/cmdline), while the environment is not.
 func buildRepoArgs(cfg *config.Config) []string {
 	args := append([]string{}, cfg.ResticArgs.Global...)
-	args = append(args, "-r", cfg.Repository.Path)
 
 	if cfg.Repository.PasswordFile != "" {
 		args = append(args, "--password-file", cfg.Repository.PasswordFile)

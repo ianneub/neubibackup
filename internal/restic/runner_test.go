@@ -30,7 +30,6 @@ func TestBuildBackupArgs(t *testing.T) {
 			contains: []string{
 				"backup",
 				"--json",
-				"-r", "/backup/repo",
 				"--exclude-caches",
 				"/home/user",
 			},
@@ -183,9 +182,11 @@ func TestBuildBackupArgs(t *testing.T) {
 				},
 			},
 			contains: []string{
-				"-r", "/backup/repo",
+				"backup",
 			},
 			excludes: []string{
+				"-r",
+				"/backup/repo",
 				"--password-file",
 				"--password-command",
 			},
@@ -512,15 +513,15 @@ func TestBuildBackupArgs_ArgOrder(t *testing.T) {
 
 	// Find positions
 	backupPos := -1
-	repoFlagPos := -1
+	globalFlagPos := -1
 	firstPathPos := -1
 
 	for i, arg := range args {
 		switch {
 		case arg == "backup" && backupPos == -1:
 			backupPos = i
-		case arg == "-r" && repoFlagPos == -1:
-			repoFlagPos = i
+		case arg == "--verbose" && globalFlagPos == -1:
+			globalFlagPos = i
 		case arg == "/home" && firstPathPos == -1:
 			firstPathPos = i
 		}
@@ -531,9 +532,9 @@ func TestBuildBackupArgs_ArgOrder(t *testing.T) {
 		t.Errorf("'backup' should be at position 0, got %d", backupPos)
 	}
 
-	// Verify repository flag comes before paths
-	if repoFlagPos >= firstPathPos {
-		t.Errorf("-r flag (pos %d) should come before paths (pos %d)", repoFlagPos, firstPathPos)
+	// Verify global args come before paths
+	if globalFlagPos == -1 || globalFlagPos >= firstPathPos {
+		t.Errorf("--verbose (pos %d) should come before paths (pos %d)", globalFlagPos, firstPathPos)
 	}
 
 	// Verify paths are at the end
@@ -732,4 +733,65 @@ func (f fakePasswordSource) Get(account string) (string, error) {
 		return "", f.err
 	}
 	return f.pw, nil
+}
+
+// TestRepositoryNotInArgv guards against leaking repository credentials via
+// argv: a rest-server URL embeds the HTTP password, and any local process can
+// read another process's command line. The repo must reach restic only through
+// RESTIC_REPOSITORY in the environment.
+func TestRepositoryNotInArgv(t *testing.T) {
+	const repo = "rest:https://user:s3cretHTTPpass@restic-server:8000/repo"
+
+	cfgs := map[string]*config.Config{
+		"inline password": {
+			Repository: config.RepositoryConfig{Path: repo, Password: "pw"},
+			Backup:     config.BackupConfig{Paths: []string{"/home"}},
+		},
+		"password file": {
+			Repository: config.RepositoryConfig{Path: repo, PasswordFile: "/pw"},
+			Backup:     config.BackupConfig{Paths: []string{"/home"}},
+		},
+		"password command": {
+			Repository: config.RepositoryConfig{Path: repo, PasswordCommand: "pass show x"},
+			Backup:     config.BackupConfig{Paths: []string{"/home"}},
+		},
+		"keychain": {
+			Repository: config.RepositoryConfig{Path: repo, UseKeychain: true},
+			Backup:     config.BackupConfig{Paths: []string{"/home"}},
+		},
+	}
+
+	for name, cfg := range cfgs {
+		t.Run(name, func(t *testing.T) {
+			// buildRepoArgs feeds snapshots and init; buildBackupArgs feeds backup.
+			argvs := map[string][]string{
+				"repo":   buildRepoArgs(cfg),
+				"backup": buildBackupArgs(cfg),
+			}
+			for which, args := range argvs {
+				for _, a := range args {
+					if a == "-r" || a == "--repo" || strings.HasPrefix(a, "--repo=") || strings.HasPrefix(a, "-r=") {
+						t.Errorf("%s args contain repository flag %q: %v", which, a, args)
+					}
+					if strings.Contains(a, "s3cretHTTPpass") || strings.Contains(a, "restic-server") {
+						t.Errorf("%s args leak repository URL in %q", which, a)
+					}
+				}
+			}
+
+			env, err := buildEnv(cfg, "", fakePasswordSource{pw: "pw"})
+			if err != nil {
+				t.Fatalf("buildEnv: %v", err)
+			}
+			found := false
+			for _, e := range env {
+				if e == "RESTIC_REPOSITORY="+repo {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("RESTIC_REPOSITORY not set to repo in env %v", env)
+			}
+		})
+	}
 }

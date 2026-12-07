@@ -4,18 +4,29 @@ Check and update all Go module dependencies to their latest versions.
 
 ## Check for Updates
 
-1. **List available updates**: Run `go list -m -u all 2>/dev/null | grep '\['` to show all dependencies with updates available.
+If `go` isn't installed locally, run every `go` command below in Docker, as described in CLAUDE.md under "Building/testing in Docker".
 
-2. **Display summary**: Show the user which direct and indirect dependencies have updates.
+1. **List available updates to direct dependencies**:
+   ```bash
+   go list -m -u -f '{{if and (not .Main) (not .Indirect) .Update}}{{.Path}} {{.Version}} -> {{.Update.Version}}{{end}}' all 2>/dev/null
+   ```
+   Don't use `go list -m -u all | grep '\['` for the summary. It lists the whole module graph, mostly build tooling from Tailscale's graph (Kubernetes, AWS SDK, linters) that never compiles into the app.
+
+2. **Check the rest of the stack**: Compare the latest Go release (`curl -s 'https://go.dev/dl/?mode=json'`) with `go` in `go.mod` and `go-version` in `.github/workflows/`. Compare the latest restic release with `RESTIC_VERSION` in `scripts/download-restic.sh`.
+
+3. **Display summary**: Show the user which direct dependencies have updates, and whether Go or restic is behind.
 
 ## Update Direct Dependencies
 
-1. **Update all direct dependencies**: Run the following command to update all direct dependencies to their latest versions:
-   ```bash
-   go get -u github.com/Masterminds/semver/v3 github.com/creativeprojects/go-selfupdate github.com/emersion/go-autostart github.com/fsnotify/fsnotify github.com/getlantern/systray gopkg.in/yaml.v3 tailscale.com
-   ```
+1. **Update Tailscale without `-u`**: Run `go get tailscale.com@latest` on its own. It must not be given `-u`, because that would push its tightly coupled dependencies (gvisor, wireguard-go) past the versions the Tailscale release pins and was tested with.
 
-2. **Tidy the module**: Run `go mod tidy` to clean up the go.mod and go.sum files.
+2. **Update every other direct dependency with `-u`**: The list comes from `go.mod`, so a dependency added later is included automatically:
+   ```bash
+   go get -u $(go list -m -f '{{if and (not .Main) (not .Indirect)}}{{.Path}}{{end}}' all 2>/dev/null | grep -vx tailscale.com)
+   ```
+   `-u` also moves their shared indirect dependencies (`golang.org/x/*` and others) to their latest versions.
+
+3. **Tidy the module**: Run `go mod tidy` to clean up the go.mod and go.sum files.
 
 ## Verify Updates
 

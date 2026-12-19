@@ -11,7 +11,7 @@ require (
 	github.com/getlantern/systray v1.2.2
 	github.com/keybase/go-keychain v0.0.1
 	github.com/robfig/cron/v3 v3.0.1
-	github.com/zalando/go-keyring v0.2.8
+	github.com/zalando/go-keyring v0.2.9
 	golang.org/x/term v0.48.0
 	gopkg.in/yaml.v3 v3.0.1
 	tailscale.com v1.106.4
